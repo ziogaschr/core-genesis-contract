@@ -83,7 +83,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
     string details;
   }
 
-  modifier exist() {
+  modifier onlyOperator() {
     require(operateMap[msg.sender] != 0, "candidate does not exist");
     _;
   }
@@ -313,7 +313,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
   }
 
   /// Unregister the validator candidate role on Core blockchain
-  function unregister() external onlyInit exist {
+  function unregister() external onlyInit onlyOperator {
     uint256 index = operateMap[msg.sender];
     Candidate storage c = candidateSet[index - 1];
     require(c.status == (c.status & UNREGISTER_STATUS), "candidate status is not cleared");
@@ -330,7 +330,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
     }
   }
 
-  function updateAgent(address newAgent) external exist {
+  function updateAgent(address newAgent) external onlyOperator {
     uint256 index = operateMap[msg.sender];
     Candidate storage c = candidateSet[index - 1];
     require(newAgent != address(0), "agent address cannot be zero");
@@ -396,7 +396,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
     emit DescriptionEdited(msg.sender, moniker, identity, website, details);
   }
 
-  function editFeeAddress(address payable newFeeAddr) external exist {
+  function editFeeAddress(address payable newFeeAddr) external onlyOperator {
     (, Candidate storage c) = getCandidate();
 
     require(newFeeAddr != address(0), "fee address cannot be zero");
@@ -406,7 +406,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
 
   /// Refuse to accept delegate from others
   /// @dev Candidate will not be elected in this state
-  function refuseDelegate() external onlyInit exist {
+  function refuseDelegate() external onlyInit onlyOperator {
     uint256 index = operateMap[msg.sender];
     Candidate storage c = candidateSet[index - 1];
     uint256 status = c.status | SET_INACTIVE;
@@ -414,7 +414,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
   }
 
   /// Accept delegate from others
-  function acceptDelegate() external onlyInit exist {
+  function acceptDelegate() external onlyInit onlyOperator {
     uint256 index = operateMap[msg.sender];
     Candidate storage c = candidateSet[index - 1];
     uint256 status = c.status & DEL_INACTIVE;
@@ -423,7 +423,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
 
   /// Add refundable deposits
   /// @dev Candidate will not be elected if there are not enough deposits
-  function addMargin() external payable onlyInit exist {
+  function addMargin() external payable onlyInit onlyOperator {
     require(msg.value != 0, "value should not be zero");
     uint256 index = operateMap[msg.sender];
     uint256 totalMargin = candidateSet[index - 1].margin + msg.value;
