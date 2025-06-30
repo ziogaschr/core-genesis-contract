@@ -137,8 +137,8 @@ contract SlashIndicator is ISlashIndicator,System,IParamSubscriber{
     }
 
     // Basic check
-    require(evidence.voteA.srcNum+86400 > block.number &&
-      evidence.voteB.srcNum+86400 > block.number, "too old block involved");
+    require(evidence.voteA.srcNum+28800 > block.number &&
+      evidence.voteB.srcNum+28800 > block.number, "too old block involved");
     require(!(evidence.voteA.srcHash == evidence.voteB.srcHash &&
       evidence.voteA.tarHash == evidence.voteB.tarHash), "two identical votes");
     require(evidence.voteA.srcNum < evidence.voteA.tarNum &&
@@ -156,8 +156,8 @@ contract SlashIndicator is ISlashIndicator,System,IParamSubscriber{
     (address[] memory vals, bytes[] memory voteAddrs) = IValidatorSet(VALIDATOR_CONTRACT_ADDR).getValidatorsAndVoteAddresses();
     for (uint256 i; i < voteAddrs.length; ++i) {
       if (BytesLib.equal(voteAddrs[i],  evidence.voteAddr)) {
-        ISystemReward(SYSTEM_REWARD_ADDR).claimRewards(payable(msg.sender), rewardForReportFinalityViolation);
         IValidatorSet(VALIDATOR_CONTRACT_ADDR).felony(vals[i], felonyRound, felonyDeposit);
+        ISystemReward(SYSTEM_REWARD_ADDR).claimRewards(payable(msg.sender), rewardForReportFinalityViolation);
         break;
       }
     }
