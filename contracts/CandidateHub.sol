@@ -334,6 +334,7 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
     uint256 index = operateMap[msg.sender];
     Candidate storage c = candidateSet[index - 1];
     require(newAgent != address(0), "agent address cannot be zero");
+    require(agentMap[newAgent] == 0, "agent address already exists");
 
     if (c.agent != address(0)) {
         delete agentMap[c.agent];
@@ -342,6 +343,14 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
     agentMap[newAgent] = index;
     c.agent = newAgent;
     emit AgentUpdated(msg.sender, newAgent);
+  }
+
+  function removeAgent() external onlyOperator { 
+    uint256 index = operateMap[msg.sender];
+    Candidate storage c = candidateSet[index - 1];
+    require(c.agent != address(0), "agent address does not exist");
+    delete agentMap[c.agent];
+    c.agent = address(0);
   }
 
   function editConsensusAddress(address newConsensusAddr) external {
