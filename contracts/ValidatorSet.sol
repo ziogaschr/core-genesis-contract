@@ -45,6 +45,12 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   uint256 public numOfMaintaining;
   uint256 public maintainSlashScale;
 
+  uint256 public validatorCount;
+  uint256 public maxWorkingCandidates;
+  uint256 public candidateSelectionProbability;
+
+  address[] public rankedValidatorList;
+
   struct Validator {
     address operateAddress;
     address consensusAddress;
@@ -239,17 +245,23 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     address[] calldata consensusAddrList,
     address payable[] calldata feeAddrList,
     uint256[] calldata commissionThousandthsList,
-    bytes[] calldata voteAddrList
+    bytes[] calldata voteAddrList,
+    uint256 _validatorCount
   ) external override onlyCandidate {
     // do verify.
     checkValidatorSet(operateAddrList, consensusAddrList, feeAddrList, commissionThousandthsList, voteAddrList);
     if (consensusAddrList.length == 0) {
       return;
     }
+
+    validatorCount = _validatorCount;
+    updateRankedValidatorList(consensusAddrList);
+    
     // do update validator set state
     uint256 i;
     uint256 lastLength = currentValidatorSet.length;
     uint256 currentLength = consensusAddrList.length;
+ 
     for (i = 0; i < lastLength; i++) {
       delete currentValidatorSetMap[currentValidatorSet[i].consensusAddress];
     }
@@ -258,10 +270,20 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     }
 
     for (i = 0; i < currentLength; ++i) {
+      Validator memory v;
+      v.operateAddress = operateAddrList[i];
+      v.consensusAddress = consensusAddrList[i];
+      v.feeAddress = feeAddrList[i];
+      v.commissionThousandths = commissionThousandthsList[i];
+      v.income = 0;
+      v.voteAddr = voteAddrList[i];
+      v.voteWeight = 0;
+      v.enterMaintenanceHeight = 0;
+        
       if (i >= lastLength) {
-        currentValidatorSet.push(Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0, 0));
+        currentValidatorSet.push(v);
       } else {
-        currentValidatorSet[i] = Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0, 0);
+        currentValidatorSet[i] = v;
       }
       currentValidatorSetMap[consensusAddrList[i]] = i + 1;
     }
@@ -346,11 +368,63 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   /// @return (List of validator consensus addresses, List of voting addresses)
   function getValidatorsAndVoteAddresses() external override view returns (address[] memory, bytes[] memory) {
     uint256 validatorSize = currentValidatorSet.length;
+    uint256 workingRankedValidatorLen;
+    address[] memory workingRankedValidatorList;
+    if (validatorCount == 0) {
+      workingRankedValidatorList = getWorkingValidators();
+      workingRankedValidatorLen = workingRankedValidatorList.length;
+      validatorSize = workingRankedValidatorLen;
+    } else {
+      uint256 len = rankedValidatorList.length;
+      for (uint256 i = 0; i < len; ++i) {
+        uint256 index = currentValidatorSetMap[workingRankedValidatorList[i]];
+        if (index != 0 && currentValidatorSet[index-1].enterMaintenanceHeight == 0) {
+          ++workingRankedValidatorLen;
+        }
+      }
+      workingRankedValidatorList = new address[](workingRankedValidatorLen);
+      uint256 j = 0;
+      for (uint256 i = 0; i < len; ++i) {
+        uint256 index = currentValidatorSetMap[workingRankedValidatorList[i]];
+        if (index != 0 && currentValidatorSet[index-1].enterMaintenanceHeight == 0) {
+          workingRankedValidatorList[j++] = currentValidatorSet[index-1].consensusAddress;
+        }
+      }
+      validatorSize = validatorCount;
+    }
+
+    if (validatorSize > workingRankedValidatorLen) {
+      validatorSize = workingRankedValidatorLen;
+    }
+    
     address[] memory consensusAddrs = new address[](validatorSize);
     bytes[] memory voteAddrs = new bytes[](validatorSize);
-    for (uint256 i = 0; i < validatorSize; i++) {
-      consensusAddrs[i] = currentValidatorSet[i].consensusAddress;
-      voteAddrs[i] = currentValidatorSet[i].voteAddr;
+
+    uint256 candidateIndex;
+    for (uint256 pushedCount; pushedCount < validatorSize && candidateIndex < workingRankedValidatorLen; ++candidateIndex) {
+      uint256 index = currentValidatorSetMap[workingRankedValidatorList[candidateIndex]];
+      if (index == 0) {
+        continue;
+      }
+      consensusAddrs[pushedCount] = currentValidatorSet[index-1].consensusAddress;
+      voteAddrs[pushedCount] = currentValidatorSet[index-1].voteAddr;
+      ++pushedCount;
+    }
+
+    uint256 selectedCount;
+    for (; candidateIndex < workingRankedValidatorLen && selectedCount < maxWorkingCandidates; ++candidateIndex) {
+      uint256 index = currentValidatorSetMap[workingRankedValidatorList[candidateIndex]];
+      if (index == 0) {
+        continue;
+      }
+      uint256 random = uint256(keccak256(abi.encodePacked(block.number + candidateIndex)));
+      if (random % 10000 < candidateSelectionProbability) {
+        // It may be that a candidate is being replaced
+        uint256 replaceIndex = random % validatorSize;
+        consensusAddrs[replaceIndex] = currentValidatorSet[index-1].consensusAddress;
+        voteAddrs[replaceIndex] = currentValidatorSet[index-1].voteAddr;
+        ++selectedCount;
+      }
     }
     return (consensusAddrs, voteAddrs);
   }
@@ -469,6 +543,15 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
         revert OutOfBounds(key, newVoteRewardPercent, 0, 100);
       }
       voteRewardPercent = newVoteRewardPercent;
+    } else if (Memory.compareStrings(key, "maxWorkingCandidates")) {
+      uint256 newMaxWorkingCandidates = BytesToTypes.bytesToUint256(32, value);
+      if (newMaxWorkingCandidates > validatorCount / 2) {
+        revert OutOfBounds(key, newMaxWorkingCandidates, 0, validatorCount / 2);
+      }
+      maxWorkingCandidates = newMaxWorkingCandidates;
+    } else if (Memory.compareStrings(key, "candidateSelectionProbability")) {
+      uint256 newCandidateSelectionProbability = BytesToTypes.bytesToUint256(32, value);
+      candidateSelectionProbability = newCandidateSelectionProbability;
     } else {
       revert UnsupportedGovParam(key);
     }
@@ -505,6 +588,43 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       }
       require(commissionThousandthsList[i] <= 1000, "commissionThousandths out of bound");
     }
+  }
+
+  function updateRankedValidatorList(address[] calldata consensusAddrList) internal {
+    uint256 currentLength = consensusAddrList.length;
+    uint256 lastRankedValLength = rankedValidatorList.length;
+
+    // Remove extra elements if new list is shorter
+    for (uint256 i = currentLength; i < lastRankedValLength; i++) {
+      rankedValidatorList.pop();
+    }
+
+    // Update or append elements based on list length
+    for (uint256 i = 0; i < currentLength; ++i) {
+      if (i >= lastRankedValLength) {
+          rankedValidatorList.push(consensusAddrList[i]);
+      } else {
+          rankedValidatorList[i] = consensusAddrList[i];
+      }
+    }
+  }
+
+  function getWorkingValidators() public view returns (address[] memory) {
+    uint256 len = currentValidatorSet.length;
+    uint256 working;
+    for (uint256 i; i < len; ++i) {
+      if (currentValidatorSet[i].enterMaintenanceHeight == 0) {
+        ++working;
+      }
+    }
+    address[] memory workingValidators = new address[](working);
+    uint256 j;
+    for (uint256 i ; i < len; ++i) {
+      if (currentValidatorSet[i].enterMaintenanceHeight == 0) {
+        workingValidators[j++] = currentValidatorSet[i].consensusAddress;
+      }
+    }
+    return workingValidators;
   }
 
   //rlp encode & decode function
