@@ -597,8 +597,8 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
       maxCommissionChange = newMaxCommissionChange;
     } else if (Memory.compareStrings(key, "maxAlternateCount")) {
       uint256 newAlternateValidatorCount = BytesToTypes.bytesToUint256(32, value);
-      if (newAlternateValidatorCount > validatorCount / 2) {
-        revert OutOfBounds(key, newAlternateValidatorCount, 0, validatorCount / 2);
+      if (newAlternateValidatorCount > validatorCount / 3) {
+        revert OutOfBounds(key, newAlternateValidatorCount, 0, validatorCount / 3);
       }
       maxAlternateCount = newAlternateValidatorCount;
     } else {

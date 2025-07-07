@@ -45,9 +45,6 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   uint256 public maintainSlashScale;
 
   uint256 public validatorCount;
-  uint256 public maxWorkingCandidates;
-  uint256 public candidateSelectionProbability;
-
   address[] public rankedValidatorList;
 
   struct Validator {
@@ -386,32 +383,14 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     address[] memory consensusAddrs = new address[](validatorSize);
     bytes[] memory voteAddrs = new bytes[](validatorSize);
 
-    uint256 candidateIndex;
-    for (uint256 pushedCount; pushedCount < validatorSize && candidateIndex < workingRankedValidatorLen; ++candidateIndex) {
-      uint256 index = currentValidatorSetMap[workingRankedValidatorList[candidateIndex]];
-      if (index == 0) {
-        continue;
-      }
+    uint256 pushedCount;
+    for (uint256 i; pushedCount < validatorSize && i < workingRankedValidatorLen; ++i) {
+      uint256 index = currentValidatorSetMap[workingRankedValidatorList[i]];
       consensusAddrs[pushedCount] = currentValidatorSet[index-1].consensusAddress;
       voteAddrs[pushedCount] = currentValidatorSet[index-1].voteAddr;
       ++pushedCount;
     }
 
-    uint256 selectedCount;
-    for (; candidateIndex < workingRankedValidatorLen && selectedCount < maxWorkingCandidates; ++candidateIndex) {
-      uint256 index = currentValidatorSetMap[workingRankedValidatorList[candidateIndex]];
-      if (index == 0) {
-        continue;
-      }
-      uint256 random = uint256(keccak256(abi.encodePacked(block.number + candidateIndex)));
-      if (random % 10000 < candidateSelectionProbability) {
-        // It may be that a candidate is being replaced
-        uint256 replaceIndex = random % validatorSize;
-        consensusAddrs[replaceIndex] = currentValidatorSet[index-1].consensusAddress;
-        voteAddrs[replaceIndex] = currentValidatorSet[index-1].voteAddr;
-        ++selectedCount;
-      }
-    }
     return (consensusAddrs, voteAddrs);
   }
 
@@ -535,15 +514,6 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
         revert OutOfBounds(key, newMaxMaintainingCount, 0, validatorCount / 2);
       }
       maxMaintainingCount = newMaxMaintainingCount;
-    } else if (Memory.compareStrings(key, "maxWorkingCandidates")) {
-      uint256 newMaxWorkingCandidates = BytesToTypes.bytesToUint256(32, value);
-      if (newMaxWorkingCandidates > validatorCount / 2) {
-        revert OutOfBounds(key, newMaxWorkingCandidates, 0, validatorCount / 2);
-      }
-      maxWorkingCandidates = newMaxWorkingCandidates;
-    } else if (Memory.compareStrings(key, "candidateSelectionProbability")) {
-      uint256 newCandidateSelectionProbability = BytesToTypes.bytesToUint256(32, value);
-      candidateSelectionProbability = newCandidateSelectionProbability;
     } else {
       revert UnsupportedGovParam(key);
     }
