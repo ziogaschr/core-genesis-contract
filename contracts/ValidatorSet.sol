@@ -6,6 +6,7 @@ import "./lib/BytesToTypes.sol";
 import "./lib/Memory.sol";
 import "./interface/IParamSubscriber.sol";
 import "./interface/IValidatorSet.sol";
+import "./interface/ISlashIndicator.sol";
 import "./interface/IStakeHub.sol";
 import "./interface/ISystemReward.sol";
 import "./interface/ICandidateHub.sol";
@@ -25,6 +26,9 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
   bytes public constant INIT_VALIDATORSET_BYTES = hex"f90285ea944121f067b0f5135d77c29b2b329e8cb1bd96c96094f8b18cecc98d976ad253d38e4100a73d4e154726ea947f461f8a1c35edecd6816e76eb2e84eb661751ee94f8b18cecc98d976ad253d38e4100a73d4e154726ea94fd806ab93db5742944b7b50ce759e5eee5f6fe5094f8b18cecc98d976ad253d38e4100a73d4e154726ea947ef3a94ad1c443481fb3d86829355ca90477f8b594f8b18cecc98d976ad253d38e4100a73d4e154726ea9467d1ad48f91e131413bd0b04e823f3ae4f81e85394f8b18cecc98d976ad253d38e4100a73d4e154726ea943fb42cab4416024dc1b4c9e21b9acd0dfcef35f694f8b18cecc98d976ad253d38e4100a73d4e154726ea943511e3b8ac7336b99517d324145e9b5bb33e08a494f8b18cecc98d976ad253d38e4100a73d4e154726ea94729f39a54304fcc6ec279684c71491a385d7b9ae94f8b18cecc98d976ad253d38e4100a73d4e154726ea94f44a785fd9f23f0abd443541386e71356ce619dc94f8b18cecc98d976ad253d38e4100a73d4e154726ea942efd3cf0733421aec3e4202480d0a90bd157514994f8b18cecc98d976ad253d38e4100a73d4e154726ea94613b0f519ada008cb99b6130e89122ba416bf15994f8b18cecc98d976ad253d38e4100a73d4e154726ea94c0925eeb800ff6ba4695ded61562a10102152b5f94f8b18cecc98d976ad253d38e4100a73d4e154726ea9419e3c7d7e69f273f3f91c060bb438a007f6fc33c94f8b18cecc98d976ad253d38e4100a73d4e154726ea94e127f110d172a0c4c6209fe045dd71781e8fe9d494f8b18cecc98d976ad253d38e4100a73d4e154726ea94f778dc4a199a440dbe9f16d1e13e185bb179b3b794f8b18cecc98d976ad253d38e4100a73d4e154726";
 
+  uint256 public constant INIT_MAX_NUM_OF_MAINTAINING = 3;
+  uint256 public constant INIT_MAINTAIN_SLASH_SCALE = 2;
+
   /*********************** state of the contract **************************/
   uint256 public blockReward;
   uint256 public blockRewardIncentivePercent;
@@ -37,6 +41,10 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
   uint256 public voteRewardPercent;
 
+  uint256 public maxNumOfMaintaining;
+  uint256 public numOfMaintaining;
+  uint256 public maintainSlashScale;
+
   struct Validator {
     address operateAddress;
     address consensusAddress;
@@ -45,6 +53,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     uint256 income;
     bytes voteAddr;
     uint256 voteWeight;
+    uint256 enterMaintenanceHeight;
   }
 
   /*********************** events **************************/
@@ -77,6 +86,8 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   event validatorMisdemeanor(address indexed validator, uint256 amount);
   event validatorFelony(address indexed validator, uint256 amount);
   event received(address indexed from, uint256 amount);
+  event validatorEnterMaintenance(address indexed validator);
+  event validatorExitMaintenance(address indexed validator);
 
   /*********************** init **************************/
   function init() external onlyNotInit {
@@ -135,6 +146,15 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       uint256 index = currentValidatorSetMap[valAddrs[i]];
       if (index > 0) {
         currentValidatorSet[index - 1].voteWeight += weights[i];
+      }
+    }
+  }
+
+  function exitMaintenanceTurnRound() external override onlyCandidate {
+    uint256 len = currentValidatorSet.length;
+    for (uint256 i; i < len; ++i) {
+      if (currentValidatorSet[i].enterMaintenanceHeight != 0) {
+        _exitMaintenance(currentValidatorSet[i].consensusAddress, i+1);
       }
     }
   }
@@ -239,14 +259,65 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
     for (i = 0; i < currentLength; ++i) {
       if (i >= lastLength) {
-        currentValidatorSet.push(Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0));
+        currentValidatorSet.push(Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0, 0));
       } else {
-        currentValidatorSet[i] = Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0);
+        currentValidatorSet[i] = Validator(operateAddrList[i], consensusAddrList[i], feeAddrList[i],commissionThousandthsList[i], 0, voteAddrList[i], 0, 0);
       }
       currentValidatorSetMap[consensusAddrList[i]] = i + 1;
     }
 
     emit validatorSetUpdated();
+  }
+
+  function canEnterMaintenance(uint256 index) public view returns (bool) {
+    Validator storage val = currentValidatorSet[index-1];
+    if (numOfMaintaining >= maxNumOfMaintaining ||
+        val.enterMaintenanceHeight != 0 ||
+        currentValidatorSet.length <= 1) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function enterMaintenance() external {
+    if (maxNumOfMaintaining == 0) {
+      maxNumOfMaintaining = INIT_MAX_NUM_OF_MAINTAINING;
+    }
+    if (maintainSlashScale == 0) {
+      maintainSlashScale = INIT_MAINTAIN_SLASH_SCALE;
+    }
+
+    uint256 index = getValidatorIndexFromOps(msg.sender);
+    require(index > 0, "not a validator");
+    require(canEnterMaintenance(index), "can not enter Temporary Maintenance");
+    _enterMaintenance(currentValidatorSet[index-1].consensusAddress, index);
+  }
+
+  function enterMaintenance(address val) external override onlySlash {
+    if (maxNumOfMaintaining == 0) {
+      maxNumOfMaintaining = INIT_MAX_NUM_OF_MAINTAINING;
+    }
+    if (maintainSlashScale == 0) {
+      maintainSlashScale = INIT_MAINTAIN_SLASH_SCALE;
+    }
+
+    uint256 index = currentValidatorSetMap[val];
+    if (index == 0) {
+      return;
+    }
+
+    if (canEnterMaintenance(index)) {
+      _enterMaintenance(val, index);
+    }
+  }
+
+  function exitMaintenance() external {
+    uint256 index = getValidatorIndexFromOps(msg.sender);
+    require(index > 0, "not a validator");
+    require(currentValidatorSet[index-1].enterMaintenanceHeight == 0, "not in Temporary Maintenance");
+
+    _exitMaintenance(msg.sender, index);
   }
 
   /// Get list of validators in the current round
@@ -293,6 +364,16 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       return 0;
     }
     return currentValidatorSet[index - 1].income;
+  }
+
+  function getValidatorIndexFromOps(address ops) public view returns (uint256) {
+    uint256 len = currentValidatorSet.length;
+    for (uint256 i = 0; i < len; i++) {
+      if (currentValidatorSet[i].operateAddress == ops) {
+          return i + 1;
+      }
+    }
+    return 0;
   }
 
   /*********************** For slash **************************/
@@ -344,6 +425,11 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       currentValidatorSet[index].income = 0;
       return;
     }
+
+    if (currentValidatorSet[index].enterMaintenanceHeight != 0) {
+      --numOfMaintaining;
+    }
+
     address operateAddress = currentValidatorSet[index].operateAddress;
     emit validatorFelony(operateAddress, income);
     delete currentValidatorSetMap[validator];
@@ -449,5 +535,19 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       success = true;
     }
     return (validator, success);
+  }
+
+  function _enterMaintenance(address validator, uint256 index) internal {
+    ++numOfMaintaining;
+    currentValidatorSet[index-1].enterMaintenanceHeight = block.number;
+    emit validatorEnterMaintenance(validator);
+  }
+
+  function _exitMaintenance(address validator, uint256 index) internal {
+    uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / currentValidatorSet.length / maintainSlashScale;
+    ISlashIndicator(SLASH_CONTRACT_ADDR).exitMaintenanceSlash(validator, slashCount);
+    --numOfMaintaining;
+    currentValidatorSet[index-1].enterMaintenanceHeight = 0;
+    emit validatorExitMaintenance(validator);
   }
 }

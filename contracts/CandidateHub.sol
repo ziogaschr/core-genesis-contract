@@ -192,6 +192,8 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
   /// @dev this method is called by Golang consensus engine at the end of a round
   function turnRound() public virtual onlyCoinbase onlyInit onlyZeroGasPrice {
     
+    IValidatorSet(VALIDATOR_CONTRACT_ADDR).exitMaintenanceTurnRound();
+    
     // distribute rewards for the about to end round
     IValidatorSet(VALIDATOR_CONTRACT_ADDR).distributeReward(roundTag);
 
