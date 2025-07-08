@@ -495,6 +495,9 @@ contract CandidateHub is ICandidateHub, System, IParamSubscriber {
   function getValidators(address[] memory candidateList, uint256[] memory scoreList, uint256 count, uint256 sortedCount) internal pure returns (address[] memory validatorList){
     require(count > sortedCount, "count should be greater than sortedCount");
     uint256 candidateSize = candidateList.length;
+    if (candidateSize == 0) {
+      return validatorList;
+    }
     // quicksort by scores O(nlogk)
     uint256 l = 0;
     uint256 r = 0;
