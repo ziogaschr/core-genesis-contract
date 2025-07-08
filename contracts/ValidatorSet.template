@@ -360,7 +360,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     } else {
       uint256 len = rankedValidatorList.length;
       for (uint256 i = 0; i < len; ++i) {
-        uint256 index = currentValidatorSetMap[workingRankedValidatorList[i]];
+        uint256 index = currentValidatorSetMap[rankedValidatorList[i]];
         if (index != 0 && currentValidatorSet[index-1].enterMaintenanceHeight == 0) {
           ++workingRankedValidatorLen;
         }
@@ -368,7 +368,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       workingRankedValidatorList = new address[](workingRankedValidatorLen);
       uint256 j = 0;
       for (uint256 i = 0; i < len; ++i) {
-        uint256 index = currentValidatorSetMap[workingRankedValidatorList[i]];
+        uint256 index = currentValidatorSetMap[rankedValidatorList[i]];
         if (index != 0 && currentValidatorSet[index-1].enterMaintenanceHeight == 0) {
           workingRankedValidatorList[j++] = currentValidatorSet[index-1].consensusAddress;
         }
