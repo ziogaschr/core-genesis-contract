@@ -26,8 +26,6 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
   bytes public constant INIT_VALIDATORSET_BYTES = hex"f90285ea944121f067b0f5135d77c29b2b329e8cb1bd96c96094f8b18cecc98d976ad253d38e4100a73d4e154726ea947f461f8a1c35edecd6816e76eb2e84eb661751ee94f8b18cecc98d976ad253d38e4100a73d4e154726ea94fd806ab93db5742944b7b50ce759e5eee5f6fe5094f8b18cecc98d976ad253d38e4100a73d4e154726ea947ef3a94ad1c443481fb3d86829355ca90477f8b594f8b18cecc98d976ad253d38e4100a73d4e154726ea9467d1ad48f91e131413bd0b04e823f3ae4f81e85394f8b18cecc98d976ad253d38e4100a73d4e154726ea943fb42cab4416024dc1b4c9e21b9acd0dfcef35f694f8b18cecc98d976ad253d38e4100a73d4e154726ea943511e3b8ac7336b99517d324145e9b5bb33e08a494f8b18cecc98d976ad253d38e4100a73d4e154726ea94729f39a54304fcc6ec279684c71491a385d7b9ae94f8b18cecc98d976ad253d38e4100a73d4e154726ea94f44a785fd9f23f0abd443541386e71356ce619dc94f8b18cecc98d976ad253d38e4100a73d4e154726ea942efd3cf0733421aec3e4202480d0a90bd157514994f8b18cecc98d976ad253d38e4100a73d4e154726ea94613b0f519ada008cb99b6130e89122ba416bf15994f8b18cecc98d976ad253d38e4100a73d4e154726ea94c0925eeb800ff6ba4695ded61562a10102152b5f94f8b18cecc98d976ad253d38e4100a73d4e154726ea9419e3c7d7e69f273f3f91c060bb438a007f6fc33c94f8b18cecc98d976ad253d38e4100a73d4e154726ea94e127f110d172a0c4c6209fe045dd71781e8fe9d494f8b18cecc98d976ad253d38e4100a73d4e154726ea94f778dc4a199a440dbe9f16d1e13e185bb179b3b794f8b18cecc98d976ad253d38e4100a73d4e154726";
 
-  uint256 public constant INIT_MAINTAIN_SLASH_SCALE = 3;
-
   /*********************** state of the contract **************************/
   uint256 public blockReward;
   uint256 public blockRewardIncentivePercent;
@@ -40,9 +38,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
   uint256 public voteRewardPercent;
 
-  uint256 public maxMaintainingCount;
-  uint256 public maintainingCount;
-  uint256 public maintainSlashScale;
+  uint256 public maintainSlashPercent;
 
   uint256 public validatorCount;
   address[] public rankedValidatorList;
@@ -154,10 +150,16 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
   function exitMaintenanceTurnRound() external override onlyCandidate {
     uint256 len = currentValidatorSet.length;
+    address[] memory valAddrs = new address[](len);
+    uint256 j;
     for (uint256 i; i < len; ++i) {
       if (currentValidatorSet[i].enterMaintenanceHeight != 0) {
-        _exitMaintenance(currentValidatorSet[i].consensusAddress, i+1);
+        valAddrs[j++] = currentValidatorSet[i].consensusAddress;
       }
+    }
+
+    for (uint256 i; i < j; ++i) {
+        _exitMaintenance(valAddrs[i], currentValidatorSetMap[valAddrs[i]]);
     }
   }
 
@@ -288,11 +290,12 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   }
 
   function canEnterMaintenance(uint256 index) public view returns (bool) {
+    if (index == 0) {
+      return false;
+    }
     Validator storage val = currentValidatorSet[index-1];
-    if (maintainingCount >= maxMaintainingCount ||
-        val.enterMaintenanceHeight != 0 ||
-        currentValidatorSet.length <= 1 ||
-        validatorCount >= currentValidatorSet.length) {
+    uint256 working = getWorkingCount();
+    if (val.enterMaintenanceHeight != 0 || working <= 1 || validatorCount >= working) {
       return false;
     }
 
@@ -322,7 +325,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     require(index > 0, "not a validator");
     require(currentValidatorSet[index-1].enterMaintenanceHeight != 0, "not in Temporary Maintenance");
 
-    _exitMaintenance(msg.sender, index);
+    _exitMaintenance(currentValidatorSet[index-1].consensusAddress, index);
   }
 
   /// Get list of validators in the current round
@@ -465,10 +468,6 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       return;
     }
 
-    if (currentValidatorSet[index].enterMaintenanceHeight != 0) {
-      --maintainingCount;
-    }
-
     address operateAddress = currentValidatorSet[index].operateAddress;
     emit validatorFelony(operateAddress, income);
     delete currentValidatorSetMap[validator];
@@ -508,12 +507,12 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
         revert OutOfBounds(key, newVoteRewardPercent, 0, 100);
       }
       voteRewardPercent = newVoteRewardPercent;
-    } else if (Memory.compareStrings(key, "maxMaintainingCount")) {
-      uint256 newMaxMaintainingCount = BytesToTypes.bytesToUint256(32, value);
-      if (newMaxMaintainingCount > validatorCount / 2) {
-        revert OutOfBounds(key, newMaxMaintainingCount, 0, validatorCount / 2);
+    } else if (Memory.compareStrings(key, "maintainSlashPercent")) {
+      uint256 newMaintainSlashPercent = BytesToTypes.bytesToUint256(32, value);
+      if (newMaintainSlashPercent > 100) {
+        revert OutOfBounds(key, newMaintainSlashPercent, 0, 100);
       }
-      maxMaintainingCount = newMaxMaintainingCount;
+      maintainSlashPercent = newMaintainSlashPercent;
     } else {
       revert UnsupportedGovParam(key);
     }
@@ -571,7 +570,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     }
   }
 
-  function getWorkingValidators() public view returns (address[] memory) {
+  function getWorkingCount() public view returns (uint256) {
     uint256 len = currentValidatorSet.length;
     uint256 working;
     for (uint256 i; i < len; ++i) {
@@ -579,6 +578,12 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
         ++working;
       }
     }
+    return working;
+  }
+
+  function getWorkingValidators() public view returns (address[] memory) {
+    uint256 len = currentValidatorSet.length;
+    uint256 working = getWorkingCount();
     address[] memory workingValidators = new address[](working);
     uint256 j;
     for (uint256 i ; i < len; ++i) {
@@ -620,19 +625,21 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
   }
 
   function _enterMaintenance(address validator, uint256 index) internal {
-    ++maintainingCount;
     currentValidatorSet[index-1].enterMaintenanceHeight = block.number;
     emit validatorEnterMaintenance(validator);
   }
 
   function _exitMaintenance(address validator, uint256 index) internal {
-    if (maintainSlashScale == 0) {
-      maintainSlashScale = INIT_MAINTAIN_SLASH_SCALE;
+    uint256 working = currentValidatorSet.length;
+    if (working > validatorCount) {
+      working = validatorCount;
     }
-    uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / currentValidatorSet.length / maintainSlashScale;
-    ISlashIndicator(SLASH_CONTRACT_ADDR).exitMaintenanceSlash(validator, slashCount);
-    --maintainingCount;
     currentValidatorSet[index-1].enterMaintenanceHeight = 0;
+
+    uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / working * maintainSlashPercent / 100;
+    if (slashCount != 0) {
+      ISlashIndicator(SLASH_CONTRACT_ADDR).exitMaintenanceSlash(validator, slashCount);
+    }
     emit validatorExitMaintenance(validator);
   }
 }
