@@ -634,9 +634,10 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     if (working > validatorCount) {
       working = validatorCount;
     }
+    uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / working * maintainSlashPercent / 100;
+
     currentValidatorSet[index-1].enterMaintenanceHeight = 0;
     
-    uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / working * maintainSlashPercent / 100;
     if (slashCount != 0) {
       ISlashIndicator(SLASH_CONTRACT_ADDR).exitMaintenanceSlash(validator, slashCount);
     }
