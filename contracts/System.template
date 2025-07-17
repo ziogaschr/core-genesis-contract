@@ -23,10 +23,8 @@ contract System {
   address public STAKE_HUB_ADDR;
   address public BTC_STAKE_ADDR;
   address public BTC_AGENT_ADDR;
-  address public BTCLST_STAKE_ADDR;
   address public CORE_AGENT_ADDR;
   address public HASH_AGENT_ADDR;
-  address public BTCLST_TOKEN_ADDR;
   address public CONFIGURATION_ADDR;
 
   struct SystemContractAddr {
@@ -65,10 +63,8 @@ contract System {
     STAKE_HUB_ADDR = systemContractAddr.stakeHub;
     BTC_STAKE_ADDR = systemContractAddr.btcStake;
     BTC_AGENT_ADDR = systemContractAddr.btcAgent;
-    BTCLST_STAKE_ADDR = systemContractAddr.btcLSTStake;
     CORE_AGENT_ADDR = systemContractAddr.coreAgent;
     HASH_AGENT_ADDR = systemContractAddr.hashAgent;
-    BTCLST_TOKEN_ADDR = systemContractAddr.btcLstToken;
     CONFIGURATION_ADDR = systemContractAddr.configurationContract;
   }
   
