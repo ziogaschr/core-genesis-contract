@@ -61,6 +61,7 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
   struct Delegator {
     address[] candidates;
     uint256 amount;
+    uint256 dualAmount;
   }
 
   struct Reward {
@@ -85,6 +86,11 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
 
   modifier onlyPledgeAgent() {
     require(msg.sender == PLEDGE_AGENT_ADDR, "the sender must be PledgeAgent contract");
+    _;
+  }
+
+  modifier onlyDualAmount() {
+    require(msg.sender == BTC_STAKE_ADDR, "the sender must be BitcoinStake contract");
     _;
   }
 
@@ -209,23 +215,20 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
   /// @param claim claim or store rewards
   /// @return reward Amount claimed
   /// @return floatReward floating reward amount
-  /// @return accStakedAmount accumulated stake amount (multiplied by rounds), used for grading calculation
-  function claimReward(address delegator, uint256 /*coreAmount*/, uint256 settleRound, bool claim) external override onlyStakeHub returns (uint256 reward, int256 floatReward, uint256 accStakedAmount) {
+  function claimReward(address delegator, uint256 settleRound, bool claim) external override onlyStakeHub returns (uint256 reward, int256 floatReward) {
     address[] storage candidates = delegatorMap[delegator].candidates;
     uint256 candidateSize = candidates.length;
     address candidate;
     uint256 rewardSum;
-    uint256 accStakedAmountSum;
     for (uint256 i = candidateSize; i != 0; --i) {
       candidate = candidates[i - 1];
       CoinDelegator storage cd = candidateMap[candidate].cDelegatorMap[delegator];
-      (reward, accStakedAmount) = _collectRewardFromCandidate(candidate, cd, settleRound);
+      reward = _collectRewardFromCandidate(candidate, cd, settleRound);
       rewardSum += reward;
-      accStakedAmountSum += accStakedAmount;
       if (claim) {
-        emit collectedReward(candidate, delegator, reward, accStakedAmount);
+        emit collectedReward(candidate, delegator, reward, 0);
       } else {
-        emit storedReward(candidate, delegator, reward, accStakedAmount);
+        emit storedReward(candidate, delegator, reward, 0);
       }
       if (cd.realtimeAmount == 0 && cd.transferredAmount == 0) {
         _removeDelegation(delegator, candidate);
@@ -233,18 +236,28 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
     }
 
     reward = rewardMap[delegator].reward;
-    accStakedAmount = rewardMap[delegator].accStakedAmount;
-    if (accStakedAmount != 0 || reward != 0) {
+    if (rewardMap[delegator].accStakedAmount != 0 || rewardMap[delegator].reward != 0) {
       delete rewardMap[delegator];
     }
     reward += rewardSum;
     floatReward = 0;
-    accStakedAmount += accStakedAmountSum;
     if (claim) {
-      emit claimedCoinReward(delegator, reward, accStakedAmount);
+      emit claimedCoinReward(delegator, reward, 0);
     } else {
-      emit storedCoinReward(delegator, reward, accStakedAmount);
+      emit storedCoinReward(delegator, reward, 0);
     }
+  }
+
+  function borrowDualAmount(uint256 amount) external onlyDualAmount {
+    Delegator storage d = delegatorMap[msg.sender];
+    require(d.amount >= d.dualAmount + amount, 'lack of delegated amount');
+    d.dualAmount += amount;
+  }
+
+  function restoreDualAmount(uint256 amount) external onlyDualAmount {
+    Delegator storage d = delegatorMap[msg.sender];
+    require(d.dualAmount >= amount, 'unexpected dualAmount');
+    d.dualAmount -= amount;
   }
 
   /*********************** Receive data from PledgeAgent ***************************/
@@ -265,19 +278,17 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
       delegatorMap[delegator].candidates.push(candidate);
     } else if (changeRound != roundTag) {
       uint256 lastRoundTag = roundTag - 1;
-      (uint256 reward, uint256 accStakedAmount) = _collectRewardFromCandidate(candidate, cd, lastRoundTag);
+      uint256 reward = _collectRewardFromCandidate(candidate, cd, lastRoundTag);
       rewardMap[delegator].reward += reward;
-      rewardMap[delegator].accStakedAmount += accStakedAmount;
-      emit storedReward(candidate, delegator, reward, accStakedAmount);
+      emit storedReward(candidate, delegator, reward, 0);
     }
     if (round < roundTag) {
       uint256 lastRoundTag = roundTag - 1;
-      (uint256 reward,,uint256 accStakedAmount) = _collectReward(candidate, stakedAmount, realtimeAmount, transferredAmount, round, lastRoundTag);
+      (uint256 reward,) = _collectReward(candidate, stakedAmount, realtimeAmount, transferredAmount, round, lastRoundTag);
       stakedAmount = realtimeAmount;
       rewardMap[delegator].reward += reward;
-      rewardMap[delegator].accStakedAmount += accStakedAmount;
       cd.changeRound = roundTag;
-      emit storedReward(candidate, delegator, reward, accStakedAmount);
+      emit storedReward(candidate, delegator, reward, 0);
     } else {
       cd.transferredAmount += transferredAmount;
     }
@@ -389,6 +400,7 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
         cd.transferredAmount += stakedAmount;
       }
     } else {
+      require(delegatorMap[delegator].amount >= delegatorMap[delegator].dualAmount + amount, "need restor dualAmount first");
       delegatorMap[delegator].amount -= amount;
     }
     if (!isTransfer && cd.realtimeAmount == amount && cd.transferredAmount == 0) {
@@ -437,8 +449,7 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
   /// @param delegator the address of delegator
   /// @param settleRound the settlement round
   /// @return reward The amount of CORE collected
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function viewCollectRewardFromCandidate(address candidate, address delegator, uint256 settleRound) external onlyStakeHub returns (uint256 reward, uint256 accStakedAmount) {
+  function viewCollectRewardFromCandidate(address candidate, address delegator, uint256 settleRound) external onlyStakeHub returns (uint256 reward) {
     CoinDelegator storage cd = candidateMap[candidate].cDelegatorMap[delegator];
     return _collectRewardFromCandidate(candidate, cd, settleRound);
   }
@@ -448,13 +459,12 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
   /// @param cd the structure stores user CORE stake information
   /// @param settleRound the settlement round
   /// @return reward The amount of CORE collected
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function _collectRewardFromCandidate(address candidate, CoinDelegator storage cd, uint256 settleRound) internal returns (uint256 reward, uint256 accStakedAmount) {
+  function _collectRewardFromCandidate(address candidate, CoinDelegator storage cd, uint256 settleRound) internal returns (uint256 reward) {
     uint256 stakedAmount = cd.stakedAmount;
     uint256 realtimeAmount = cd.realtimeAmount;
     uint256 transferredAmount = cd.transferredAmount;
     bool changed;
-    (reward, changed, accStakedAmount) = _collectReward(candidate, stakedAmount, realtimeAmount, transferredAmount, cd.changeRound, settleRound);
+    (reward, changed) = _collectReward(candidate, stakedAmount, realtimeAmount, transferredAmount, cd.changeRound, settleRound);
     if (changed) {
       if (transferredAmount != 0) {
         cd.transferredAmount = 0;
@@ -475,8 +485,7 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
   /// @param settleRound the settlement round
   /// @return reward the amount of rewards collected
   /// @return changed whether the changedRound value should be updated
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function _collectReward(address candidate, uint256 stakedAmount, uint256 realtimeAmount, uint256 transferredAmount, uint256 changeRound, uint256 settleRound) internal returns (uint256 reward, bool changed, uint256 accStakedAmount) {
+  function _collectReward(address candidate, uint256 stakedAmount, uint256 realtimeAmount, uint256 transferredAmount, uint256 changeRound, uint256 settleRound) internal returns (uint256 reward, bool changed) {
     require(changeRound != 0, "invalid delegator");
     require(settleRound < roundTag, "invalid settle round");
     if (changeRound <= settleRound) {
@@ -484,12 +493,10 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
       uint256 lastChangeRoundReward = _getRoundAccruedReward(candidate, changeRound - 1);
       uint256 changeRoundReward;
       reward = stakedAmount * (lastRoundReward - lastChangeRoundReward);
-      accStakedAmount = stakedAmount * (settleRound - changeRound + 1);
       
       if (transferredAmount != 0) {
         changeRoundReward = _getRoundAccruedReward(candidate, changeRound);
         reward += transferredAmount * (changeRoundReward - lastChangeRoundReward);
-        accStakedAmount += transferredAmount;
       }
 
       if (realtimeAmount != stakedAmount) {
@@ -498,13 +505,12 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
             changeRoundReward = _getRoundAccruedReward(candidate, changeRound);
           }
           reward += (realtimeAmount - stakedAmount) * (lastRoundReward - changeRoundReward);
-          accStakedAmount += (realtimeAmount - stakedAmount) * (settleRound - changeRound);
         }
       }
       reward /= SatoshiPlusHelper.CORE_STAKE_DECIMAL;
-      return (reward, true, accStakedAmount);
+      return (reward, true);
     }
-    return (0, false, 0);
+    return (0, false);
   }
 
   /// remove delegate record of a candidate/delegator pair

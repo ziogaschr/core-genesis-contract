@@ -16,11 +16,9 @@ import "./lib/SafeCast.sol";
 /// non-custodial BTC staking correspondingly. 
 contract BitcoinAgent is IAgent, System, IParamSubscriber {
   using BytesLib for *;
-  using SafeCast for *;
   using RLPDecode for bytes;
   using RLPDecode for RLPDecode.Iterator;
   using RLPDecode for RLPDecode.RLPItem;
-  using SafeCast for uint256;
 
   uint256 public constant DEFAULT_CORE_BTC_CONVERSION = 1e10;
 
@@ -90,18 +88,23 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
 
   /// Claim reward for delegator
   /// @param delegator the delegator address
-  /// @param coreAmount the accumurated amount of staked CORE.
   /// @param settleRound the settlement round
   /// @param claim claim or store rewards
   /// @return reward Amount claimed
   /// @return floatReward floating reward amount
-  /// @return accStakedAmount accumulated stake amount (multiplied by rounds), used for grading calculation
-  function claimReward(address delegator, uint256 coreAmount, uint256 settleRound, bool claim) external override onlyStakeHub returns (uint256 reward, int256 floatReward, uint256 accStakedAmount) {
-    (uint256 btcReward, uint256 btcRewardUnclaimed, uint256 btcAccStakedAmount) = IBitcoinStake(BTC_STAKE_ADDR).claimReward(delegator, settleRound, claim);
-    uint256 gradeLength = grades.length;
+  function claimReward(address delegator, uint256 settleRound, bool claim) external override onlyStakeHub returns (uint256 reward, int256 floatReward) {
+    return IBitcoinStake(BTC_STAKE_ADDR).claimReward(delegator, settleRound, claim);
+  }
+
+  /*********************** External methods ********************************/
+  function getGrades() external view returns (DualStakingGrade[] memory) {
+    return grades;
+  }
+
+  function getGrade(uint256 stakeRate) external view returns (uint256) {
     uint256 p = SatoshiPlusHelper.DENOMINATOR;
-    if (gradeActive && gradeLength != 0 && btcAccStakedAmount != 0) {
-      uint256 stakeRate = coreAmount / btcAccStakedAmount / assetWeight;
+    uint256 gradeLength = grades.length;
+    if (gradeActive && gradeLength != 0) {
       p = grades[0].percentage;
       for (uint256 j = gradeLength - 1; j != 0; j--) {
         if (stakeRate >= grades[j].stakeRate) {
@@ -109,24 +112,8 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
           break;
         }
       }
-      uint256 pReward = btcReward * p / SatoshiPlusHelper.DENOMINATOR;
-      floatReward = pReward.toInt256() - btcReward.toInt256();
-      btcReward = pReward;
     }
-    if (btcRewardUnclaimed != 0) {
-      floatReward -= btcRewardUnclaimed.toInt256();
-    }
-    if (claim) {
-      emit claimedBtcReward(delegator, btcReward, btcRewardUnclaimed, floatReward, btcAccStakedAmount, p);
-    } else {
-      emit storedBtcReward(delegator, btcReward, btcRewardUnclaimed, floatReward, btcAccStakedAmount, p);
-    }
-    return (btcReward, floatReward, btcAccStakedAmount);
-  }
-
-  /*********************** External methods ********************************/
-  function getGrades() external view returns (DualStakingGrade[] memory) {
-    return grades;
+    return p;
   }
 
   /*********************** Governance ********************************/

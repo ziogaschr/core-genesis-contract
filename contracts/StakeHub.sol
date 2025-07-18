@@ -310,24 +310,17 @@ contract StakeHub is IStakeHub, System, IParamSubscriber {
     rewards = new uint256[](assetSize);
     int256 totalFloatReward;
     int256 floatReward;
-    uint256 accStakedCoreAmount;
     if (d.changeRound != 0 && d.changeRound < lastRound) {
-      (rewards[0], floatReward, accStakedCoreAmount) = IAgent(assets[0].agent).claimReward(delegator, 0, d.changeRound, claim);
+      (rewards[0], floatReward) = IAgent(assets[0].agent).claimReward(delegator, d.changeRound, claim);
       totalFloatReward += floatReward;
-      (rewards[2], floatReward,) = IAgent(assets[2].agent).claimReward(delegator, accStakedCoreAmount, d.changeRound, claim);
+      (rewards[2], floatReward) = IAgent(assets[2].agent).claimReward(delegator, d.changeRound, claim);
       totalFloatReward += floatReward;
     }
 
     uint256 tempReward;
-    (tempReward, floatReward, accStakedCoreAmount) = IAgent(assets[0].agent).claimReward(delegator, 0, lastRound, claim);
-    totalFloatReward += floatReward;
-    rewards[0] += tempReward;
-
-    uint256 totalReward = rewards[0];
-    for (uint256 i = 1; i < assetSize; ++i) {
-      (tempReward, floatReward,) = IAgent(assets[i].agent).claimReward(delegator, accStakedCoreAmount, lastRound, claim);
+    for (uint256 i = 0; i < assetSize; ++i) {
+      (tempReward, floatReward) = IAgent(assets[i].agent).claimReward(delegator, lastRound, claim);
       rewards[i] += tempReward;
-      totalReward += rewards[i];
       totalFloatReward += floatReward;
     }
 

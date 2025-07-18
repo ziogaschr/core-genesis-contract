@@ -21,9 +21,12 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   using BitcoinHelper for *;
   using TypedMemView for *;
   using BytesLib for *;
+  using SafeCast for uint256;
   using RLPDecode for bytes;
   using RLPDecode for RLPDecode.Iterator;
   using RLPDecode for RLPDecode.RLPItem;
+
+  uint256 public constant CORE_BTC_CONVERSION = 1e10;
 
   // This field records each btc staking tx, and it will never be cleared.
   // key: bitcoin tx id
@@ -52,6 +55,7 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   // value: Candidate information
   mapping(address => Candidate) public candidateMap;
 
+  // Deprecated.
   // This field is used to store reward of delegators
   // key: delegator address
   // value: amount of CORE tokens claimable
@@ -77,6 +81,8 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
     uint64 blockTimestamp;
     uint32 lockTime;
     uint32 usedHeight;
+    uint256 dualAmount;
+    // TODO consider the current round change.
   }
 
   struct Delegator {
@@ -124,6 +130,7 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   event btcExpired(bytes32 indexed txid, address indexed delegator);
   event claimedRewardPerTx(bytes32 indexed txid, uint256 reward, bool expired, uint256 accStakedAmount, uint256 unclaimedReward);
   event storedRewardPerTx(bytes32 indexed txid, uint256 reward, bool expired, uint256 accStakedAmount, uint256 unclaimedReward);
+  event adjustedDualAmount(bytes32 indexed fromTxid, bytes32 indexed toTxid, uint256 amount);
 
   /// The validator candidate is inactive, it is expected to be active
   /// @param candidate Address of the validator candidate
@@ -278,35 +285,35 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   /// @param settleRound the settlement round
   /// @param claim claim or store claim
   /// @return reward Amount claimed
-  /// @return rewardUnclaimed Amount unclaimed
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function claimReward(address delegator, uint256 settleRound, bool claim) external override onlyBtcAgent returns (uint256 reward, uint256 rewardUnclaimed, uint256 accStakedAmount) {
-    reward = rewardMap[delegator].reward;
-    rewardUnclaimed = rewardMap[delegator].unclaimedReward;
-    accStakedAmount = rewardMap[delegator].accStakedAmount;
-    if (reward != 0 || accStakedAmount != 0) {
-      delete rewardMap[delegator];
-    }
+  /// @return floatReward floating reward amount
+  function claimReward(address delegator, uint256 settleRound, bool claim) external override onlyBtcAgent returns (uint256 reward, int256 floatReward) {
 
     bool expired;
     uint256 rewardPerTx;
     uint256 rewardUnclaimedPerTx;
-    uint256 accStakedAmountPerTx;
     bytes32[] storage txids = delegatorMap[delegator].txids;
-    for (uint256 i = txids.length; i != 0; i--) {
-      (rewardPerTx, expired, rewardUnclaimedPerTx, accStakedAmountPerTx) = _collectReward(txids[i - 1], settleRound);
+
+    for (uint256 i = txids.length; i != 0; ) {
+      i--;
+      (rewardPerTx, expired, rewardUnclaimedPerTx) = _collectReward(txids[i], settleRound);
       reward += rewardPerTx;
-      rewardUnclaimed += rewardUnclaimedPerTx;
-      accStakedAmount += accStakedAmountPerTx;
+      if (rewardUnclaimedPerTx != 0) {
+        floatReward -= rewardUnclaimedPerTx.toInt256();
+      }
       if (claim) {
-        emit claimedRewardPerTx(txids[i - 1], rewardPerTx, expired, accStakedAmountPerTx, rewardUnclaimedPerTx);
+        emit claimedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
       } else {
-        emit storedRewardPerTx(txids[i - 1], rewardPerTx, expired, accStakedAmountPerTx, rewardUnclaimedPerTx);
+        emit storedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
       }
 
       if (expired) {
-        if (i != txids.length) {
-          txids[i - 1] = txids[txids.length - 1];
+        uint256 dualAmount = btcTxMap[txids[i]].dualAmount;
+        if (dualAmount != 0) {
+          (bool success, ) = CORE_AGENT_ADDR.call(abi.encodeWithSignature("restoreDualAmount(uint256)", dualAmount));
+          require (success, "call CORE_AGENT_ADDR failed");
+        }
+        if (i + 1 != txids.length) {
+          txids[i] = txids[txids.length - 1];
         }
         txids.pop();
       }
@@ -346,6 +353,34 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   }
 
   /*********************** External methods **************************/
+
+  /// Adjust dual amount for delegated bitcoin tx.
+  /// Zero txid represents CoreAgent.
+  /// @param fromTxid the source txid
+  /// @param toTxid the target txid
+  function adjustDualAmount(bytes32 fromTxid, bytes32 toTxid, uint256 dualAmount) external {
+    if (fromTxid == toTxid) {
+      revert SameTxId(fromTxid);
+    }
+    require(dualAmount != 0, "dual amount is zero");
+    // TODO StakeHub onchange
+    bytes memory data;
+    if (fromTxid != 0) {
+      require(btcTxMap[fromTxid].dualAmount >= dualAmount, "FromTx is lack of dualAmount");
+      btcTxMap[fromTxid].dualAmount -= dualAmount;
+    } else {
+      data = abi.encodeWithSignature("borrowDualAmount(uint256)", dualAmount);
+    }
+    if (toTxid != 0) {
+      require(btcTxMap[toTxid].amount != 0, "ToTx doesn't found");
+      btcTxMap[toTxid].dualAmount += dualAmount;
+    } else {
+      data = abi.encodeWithSignature("restoreDualAmount(uint256)", dualAmount);
+    }
+    (bool success, ) = CORE_AGENT_ADDR.call(data);
+    require (success, "call CORE_AGENT_ADDR failed");
+    emit adjustedDualAmount(fromTxid, toTxid, dualAmount);
+  }
 
   /// transfer BTC delegate to a new validator
   /// @param txid the staked BTC transaction to transfer
@@ -603,12 +638,11 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   /// @return reward reward of the BTC stake transaction
   /// @return expired whether the stake is expired
   /// @return rewardUnclaimed unclaimed reward of the BTC stake transaction
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function viewCollectReward(bytes32 txid, uint256 drRound, uint256 settleRound) external onlyBtcAgent returns (uint256 reward, bool expired, uint256 rewardUnclaimed, uint256 accStakedAmount) {
+  function viewCollectReward(bytes32 txid, uint256 drRound, uint256 settleRound) external onlyBtcAgent returns (uint256 reward, bool expired, uint256 rewardUnclaimed) {
     return _collectReward(txid, drRound, settleRound);
   }
 
-  function _collectReward(bytes32 txid, uint256 settleRound) internal returns (uint256 reward, bool expired, uint256 rewardUnclaimed, uint256 accStakedAmount) {
+  function _collectReward(bytes32 txid, uint256 settleRound) internal returns (uint256 reward, bool expired, uint256 rewardUnclaimed) {
     DepositReceipt storage dr = receiptMap[txid];
     return _collectReward(txid, dr.round, settleRound);
   }
@@ -620,8 +654,7 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
   /// @return reward reward of the BTC stake transaction
   /// @return expired whether the stake is expired
   /// @return rewardUnclaimed unclaimed reward of the BTC stake transaction
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function _collectReward(bytes32 txid, uint256 drRound, uint256 settleRound) internal returns (uint256 reward, bool expired, uint256 rewardUnclaimed, uint256 accStakedAmount) {
+  function _collectReward(bytes32 txid, uint256 drRound, uint256 settleRound) internal returns (uint256 reward, bool expired, uint256 rewardUnclaimed) {
     BtcTx storage bt = btcTxMap[txid];
     DepositReceipt storage dr = receiptMap[txid];
     require(drRound != 0, "invalid deposit receipt");
@@ -631,22 +664,30 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
       uint256 minRound = settleRound < unlockRound1 ? settleRound : unlockRound1;
       // full reward
       reward = (_getRoundAccruedReward(dr.candidate, minRound) - _getRoundAccruedReward(dr.candidate, drRound)) * bt.amount / SatoshiPlusHelper.BTC_DECIMAL;
-      accStakedAmount = bt.amount * (minRound - drRound);
-
+      uint256 stakeRate = bt.dualAmount / bt.amount / CORE_BTC_CONVERSION;
+      uint256 rewardClaimed;
+      uint256 p;
       // apply time grading to BTC rewards
       if (gradeActive && grades.length != 0) {
         uint64 lockDuration = bt.lockTime - bt.blockTimestamp;
-        uint256 p = grades[0].percentage;
+        p = grades[0].percentage;
         for (uint256 j = grades.length - 1; j != 0; j--) {
           if (lockDuration >= grades[j].lockDuration) {
             p = grades[j].percentage;
             break;
           }
         }
-        uint256 rewardClaimed = reward * p / SatoshiPlusHelper.DENOMINATOR;
+        rewardClaimed = reward * p / SatoshiPlusHelper.DENOMINATOR;
         rewardUnclaimed = reward - rewardClaimed;
         reward = rewardClaimed;
       }
+
+      (bool success, bytes memory data) = BTC_AGENT_ADDR.call(abi.encodeWithSignature("getGrade(uint256)", stakeRate));
+      require (success, "call BTC_AGENT_ADDR getGrade failed");
+      p = abi.decode(data, (uint256));
+      rewardClaimed = reward * p / SatoshiPlusHelper.DENOMINATOR;
+      rewardUnclaimed += (reward - rewardClaimed);
+      reward = rewardClaimed;
 
       dr.round = minRound;
     }
@@ -654,8 +695,8 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
     if (unlockRound1 <= settleRound) {
       emit btcExpired(txid, dr.delegator);
       delete receiptMap[txid];
-      return (reward, true, rewardUnclaimed, accStakedAmount);
+      return (reward, true, rewardUnclaimed);
     }
-    return (reward, false, rewardUnclaimed, accStakedAmount);
+    return (reward, false, rewardUnclaimed);
   }
 }

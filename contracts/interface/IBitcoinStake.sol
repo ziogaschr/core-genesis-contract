@@ -2,6 +2,11 @@
 pragma solidity 0.8.4;
 
 interface IBitcoinStake {
+
+  /// Same tx id provided.
+  /// @param txid the id of the bitcoin transaction
+  error SameTxId(bytes32 txid);
+
   /// Delegate BTC to Core network, it is called by relayer
   ///
   /// @param btcTx the BTC transaction data
@@ -44,7 +49,6 @@ interface IBitcoinStake {
   /// @param settleRound the settlement round
   /// @param claim claim or store rewards
   /// @return reward Amount claimed
-  /// @return rewardUnclaimed Amount unclaimed
-  /// @return accStakedAmount accumulated stake amount (multiplied by days), used for grading calculation
-  function claimReward(address delegator, uint256 settleRound, bool claim) external returns (uint256 reward, uint256 rewardUnclaimed, uint256 accStakedAmount);
+  /// @return floatReward floating reward amount
+  function claimReward(address delegator, uint256 settleRound, bool claim) external returns (uint256 reward, int256 floatReward);
 }
