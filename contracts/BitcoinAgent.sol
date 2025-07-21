@@ -20,8 +20,6 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
   using RLPDecode for RLPDecode.Iterator;
   using RLPDecode for RLPDecode.RLPItem;
 
-  uint256 public constant DEFAULT_CORE_BTC_CONVERSION = 1e10;
-
   // key: candidate
   // value: staked BTC amount
   mapping (address => StakeAmount) public candidateMap;
@@ -32,7 +30,7 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
   // whether the CORE grading is enabled
   bool public gradeActive;
 
-  // conversion rate between CORE and the asset
+  // Deprecated
   uint256 public assetWeight;
 
   // Deprecated
@@ -54,7 +52,6 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
   event storedBtcReward(address indexed delegator, uint256 amount, uint256 unclaimedAmount, int256 floatReward, uint256 accStakedAmount, uint256 dualStakingRate);
 
   function init() external onlyNotInit {
-    assetWeight = DEFAULT_CORE_BTC_CONVERSION;
     alreadyInit = true;
   }
 
@@ -167,12 +164,6 @@ contract BitcoinAgent is IAgent, System, IParamSubscriber {
         revert OutOfBounds(key, newGradeActive, 0, 1);
       }
       gradeActive = newGradeActive == 1;
-    } else if (Memory.compareStrings(key, "lstGradePercentage")) {
-      if (value.length != 32) {
-        revert MismatchParamLength(key);
-      }
-      uint256 newPercentage = value.toUint256(0);
-      lstGradePercentage = newPercentage;
     } else {
         revert UnsupportedGovParam(key);
     }
