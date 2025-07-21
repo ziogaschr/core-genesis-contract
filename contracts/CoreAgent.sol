@@ -224,11 +224,13 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
       candidate = candidates[i - 1];
       CoinDelegator storage cd = candidateMap[candidate].cDelegatorMap[delegator];
       reward = _collectRewardFromCandidate(candidate, cd, settleRound);
-      rewardSum += reward;
-      if (claim) {
-        emit collectedReward(candidate, delegator, reward, 0);
-      } else {
-        emit storedReward(candidate, delegator, reward, 0);
+      if (reward != 0) {
+        rewardSum += reward;
+        if (claim) {
+          emit collectedReward(candidate, delegator, reward, 0);
+        } else {
+          emit storedReward(candidate, delegator, reward, 0);
+        }
       }
       if (cd.realtimeAmount == 0 && cd.transferredAmount == 0) {
         _removeDelegation(delegator, candidate);
@@ -236,15 +238,17 @@ contract CoreAgent is IAgent, System, IParamSubscriber {
     }
 
     reward = rewardMap[delegator].reward;
-    if (rewardMap[delegator].accStakedAmount != 0 || rewardMap[delegator].reward != 0) {
+    if (rewardMap[delegator].accStakedAmount != 0 || reward != 0) {
       delete rewardMap[delegator];
     }
     reward += rewardSum;
     floatReward = 0;
-    if (claim) {
-      emit claimedCoinReward(delegator, reward, 0);
-    } else {
-      emit storedCoinReward(delegator, reward, 0);
+    if (reward != 0) {
+      if (claim) {
+        emit claimedCoinReward(delegator, reward, 0);
+      } else {
+        emit storedCoinReward(delegator, reward, 0);
+      }
     }
   }
 

@@ -300,10 +300,12 @@ contract BitcoinStake is IBitcoinStake, System, IParamSubscriber, ReentrancyGuar
       if (rewardUnclaimedPerTx != 0) {
         floatReward -= rewardUnclaimedPerTx.toInt256();
       }
-      if (claim) {
-        emit claimedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
-      } else {
-        emit storedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
+      if (rewardPerTx != 0 || expired || rewardUnclaimedPerTx != 0) {
+        if (claim) {
+          emit claimedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
+        } else {
+          emit storedRewardPerTx(txids[i], rewardPerTx, expired, 0, rewardUnclaimedPerTx);
+        }
       }
 
       if (expired) {
