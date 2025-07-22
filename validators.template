@@ -23,7 +23,7 @@ function generateExtradata(validators) {
 function extraDataSerialize(validators) {
   let n = validators.length;
   let arr = [];
-  // Validator count (1 byte) + validators (address + BLS key for each)
+  // Validator count (1 byte) + validators (address + BLS key for each) + Turn length (1 byte)
   arr.push(Buffer.from([n])); // validator count as 1 byte
 
   for (let i = 0; i < n; i++) {
@@ -34,6 +34,10 @@ function extraDataSerialize(validators) {
       arr.push(Buffer.from(web3.utils.hexToBytes(bLSPublicKeys[i])));
     }
   }
+
+  // Add turn length (1 byte) for Bohr hardfork
+  arr.push(Buffer.from([1])); // turn length defaults to 1
+
   return Buffer.concat(arr);
 }
 

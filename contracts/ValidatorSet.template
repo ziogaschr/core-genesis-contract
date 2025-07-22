@@ -449,6 +449,10 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     }
   }
 
+  function getTurnLength() external view returns (uint256) {
+    return 1;
+  }
+
   /// Slash the validator for felony behaviors
   /// @param validator The validator to slash
   /// @param felonyRound The number of rounds to jail
