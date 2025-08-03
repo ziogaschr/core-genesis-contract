@@ -10,6 +10,7 @@ const init_cycle = require("./init_cycle")
 
 
 program.option("-c, --chainid <chainid>", "chain id, mainnet 1116 testnet 1115 devnet 1112", "1116")
+program.option("--mock-testing", "this exposes the mock testing environment for devnet, doesn't modify default functionality");
 
 program.option(
     "--initValidatorSetBytes <initValidatorSetBytes>",
@@ -81,8 +82,8 @@ function compileContract(key, contractFile, contractName) {
 Promise.all([
   compileContract(
     "validatorContract",
-    "contracts/ValidatorSet.sol",
-    "ValidatorSet"
+    program.mockTesting ? "contracts/mock/devnet/ValidatorSetMock.sol" : "contracts/ValidatorSet.sol",
+    program.mockTesting ? "ValidatorSetMock" : "ValidatorSet"
   ),
   compileContract(
     "systemRewardContract",
@@ -156,8 +157,8 @@ Promise.all([
   ),
   compileContract(
     "configuration",
-    "contracts/Configuration.sol",
-    "Configuration"
+    program.mockTesting ? "contracts/mock/devnet/ConfigurationMock.sol" : "contracts/Configuration.sol",
+    program.mockTesting ? "ConfigurationMock" : "Configuration"
   )
 ]).then(result => {
 
