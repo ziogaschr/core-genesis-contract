@@ -159,6 +159,11 @@ Promise.all([
     "configuration",
     program.mockTesting ? "contracts/mock/devnet/ConfigurationMock.sol" : "contracts/Configuration.sol",
     program.mockTesting ? "ConfigurationMock" : "Configuration"
+  ),
+  compileContract(
+    "channel",
+    "contracts/Channel.sol",
+    "Channel"
   )
 ]).then(result => {
 

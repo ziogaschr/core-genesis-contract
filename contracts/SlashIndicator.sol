@@ -165,6 +165,7 @@ contract SlashIndicator is ISlashIndicator,System,IParamSubscriber{
     }
     for (uint256 i; i < voteAddrs.length; ++i) {
       if (BytesLib.equal(voteAddrs[i], evidence.voteAddr)) {
+        indicators[vals[i]].count = 0;
         IValidatorSet(VALIDATOR_CONTRACT_ADDR).felony(vals[i], felonyRound, felonyDeposit);
         ISystemReward(SYSTEM_REWARD_ADDR).claimRewards(payable(msg.sender), rewardForReportFinalityViolation);
         break;

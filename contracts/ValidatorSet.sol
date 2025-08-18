@@ -119,7 +119,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     }
   }
 
-  /// Add block reward on a validator 
+  /// Add block reward on a validator
   /// @dev This method is called by the golang consensus engine every block
   /// @param valAddr The validator address
   function deposit(address valAddr) external payable onlyCoinbase onlyInit onlyZeroGasPrice {
@@ -235,9 +235,9 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     IStakeHub(STAKE_HUB_ADDR).addRoundReward{ value: rewardSum }(operateAddressList, rewardList, roundTag);
     totalInCome = 0;
     return operateAddressList;
-  } 
+  }
 
-  /// Update validator set of the new round with elected validators 
+  /// Update validator set of the new round with elected validators
   /// @param operateAddrList List of validator operator addresses
   /// @param consensusAddrList List of validator consensus addresses
   /// @param feeAddrList List of validator fee addresses
@@ -258,12 +258,12 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
 
     validatorCount = _validatorCount;
     updateRankedValidatorList(consensusAddrList);
-    
+
     // do update validator set state
     uint256 i;
     uint256 lastLength = currentValidatorSet.length;
     uint256 currentLength = consensusAddrList.length;
- 
+
     for (i = 0; i < lastLength; i++) {
       delete currentValidatorSetMap[currentValidatorSet[i].consensusAddress];
     }
@@ -281,7 +281,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       v.voteAddr = voteAddrList[i];
       v.voteWeight = 0;
       v.enterMaintenanceHeight = 0;
-        
+
       if (i >= lastLength) {
         currentValidatorSet.push(v);
       } else {
@@ -353,7 +353,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     }
     return opAddrs;
   }
-  
+
   /// Get list of validators and list of voting addressess in the current round
   /// @return (List of validator consensus addresses, List of voting addresses)
   function getValidatorsAndVoteAddresses() external override view returns (address[] memory, bytes[] memory) {
@@ -386,7 +386,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     if (validatorSize > workingRankedValidatorLen) {
       validatorSize = workingRankedValidatorLen;
     }
-    
+
     address[] memory consensusAddrs = new address[](validatorSize);
     bytes[] memory voteAddrs = new bytes[](validatorSize);
 
@@ -423,17 +423,6 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
       }
     }
     return 0;
-  }
-
-  /// Get the complete ranked validator list
-  /// @return List of ranked validator consensus addresses
-  function getRankedValidatorList() external view returns (address[] memory) {
-    uint256 length = rankedValidatorList.length;
-    address[] memory rankedValidators = new address[](length);
-    for (uint256 i = 0; i < length; i++) {
-      rankedValidators[i] = rankedValidatorList[i];
-    }
-    return rankedValidators;
   }
 
   /// Get the list of validators that are still in the validator set
@@ -689,7 +678,7 @@ contract ValidatorSet is IValidatorSet, System, IParamSubscriber {
     uint256 slashCount = (block.number - currentValidatorSet[index-1].enterMaintenanceHeight) / working * maintainSlashPercent / 100;
 
     currentValidatorSet[index-1].enterMaintenanceHeight = 0;
-    
+
     if (slashCount != 0) {
       ISlashIndicator(SLASH_CONTRACT_ADDR).exitMaintenanceSlash(validator, slashCount);
     }
