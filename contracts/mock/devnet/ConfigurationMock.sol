@@ -21,7 +21,7 @@ contract ConfigurationMock is Configuration {
         _updateConfig(contractAddr, events, functions);
     }
 
-    function removeConfig(address contractAddr) external onlyInit {
+    function removeConfigMock(address contractAddr) external onlyInit {
         _removeConfig(contractAddr);
     }
 }
